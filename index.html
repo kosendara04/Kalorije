@@ -198,11 +198,13 @@ function closeCam(){if(stopScan){stopScan();stopScan=null}}
 let onCode=null;
 function scanner(cb){
   onCode=cb;
-  sheet(`${head('Skeniraj')}<video id="vid" playsinline muted autoplay></video><p class="sm" id="smsg">Drži barkod vodoravno, 10–20 cm od kamere.</p><div class="card"><label>Ili upiši brojke ispod barkoda</label><input id="code" inputmode="numeric"><button class="w" data-a="codeGo">Potraži</button></div>`);
+  sheet(`${head('Skeniraj')}<video id="vid" playsinline muted autoplay></video><button class="w" id="torch" data-a="torch" hidden>🔦 Upali svjetiljku</button><p class="sm" id="smsg">Drži barkod vodoravno, 10–20 cm od kamere.</p><div class="card"><label>Ili upiši brojke ispod barkoda</label><input id="code" inputmode="numeric"><button class="w" data-a="codeGo">Potraži</button></div>`);
   const reader=new ZXing.BrowserMultiFormatReader(new Map([[ZXing.DecodeHintType.POSSIBLE_FORMATS,[ZXing.BarcodeFormat.EAN_13,ZXing.BarcodeFormat.EAN_8,ZXing.BarcodeFormat.UPC_A,ZXing.BarcodeFormat.UPC_E]]]),200);
   let dead=false;stopScan=()=>{dead=true;reader.reset()};
   reader.decodeFromConstraints({video:{facingMode:{ideal:'environment'},width:{ideal:1280}}},'vid',res=>{if(res&&!dead){dead=true;lookup(res.getText())}})
-    .then(()=>{if(dead)reader.reset()})
+    .then(()=>{if(dead)return reader.reset();
+      // gumb se pokaze samo ako preglednik dopusta paljenje svjetla
+      let n=0;const check=()=>{const t=$('#vid')?.srcObject?.getVideoTracks()[0];if(dead||!t)return;if(t.getCapabilities?.().torch)$('#torch').hidden=false;else if(++n<6)setTimeout(check,500)};check()})
     .catch(()=>{if(!dead&&$('#smsg'))$('#smsg').textContent='Kamera nije dostupna. Dopusti pristup kameri ili upiši brojke.'});
 }
 const OFF={kcal:'energy-kcal',p:'proteins',c:'carbohydrates',su:'sugars',f:'fat'};
@@ -249,6 +251,8 @@ const A={
   pickScan:()=>scanner(onPick),
   pickNew:()=>productForm(null,null,onPick),
   qty:v=>{$('#gr').value=v;$('#gr').dispatchEvent(new Event('input',{bubbles:true}))},
+  torch:async()=>{const t=$('#vid')?.srcObject?.getVideoTracks()[0];if(!t)return;const b=$('#torch'),on=b.dataset.on!=='1';
+    try{await t.applyConstraints({advanced:[{torch:on}]});b.dataset.on=on?'1':'';b.textContent=on?'🔦 Ugasi svjetiljku':'🔦 Upali svjetiljku'}catch(e){$('#smsg').textContent='Svjetiljku ovdje nije moguće upaliti.'}},
   codeGo:()=>lookup($('#code').value),
   scanProd:()=>scanner(pid=>productForm(pid,null,close)),
   newProd:()=>productForm(null,null,close),
