@@ -24,6 +24,7 @@ h1{font-size:26px;margin:8px 4px 12px}h2{font-size:14px;color:var(--mut);margin:
 button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:var(--line);color:var(--fg)}
 button.p{background:var(--ac);color:#fff;font-weight:600}
 button.w{width:100%;margin-top:8px}
+.btn{display:block;text-align:center;background:var(--ac);color:#fff;font-weight:600;border-radius:10px;padding:11px;margin:12px 0 0;font-size:16px}
 button.x{background:none;color:var(--red);padding:8px}
 input,select{font:inherit;font-size:16px;width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
 label{display:block;font-size:13px;color:var(--mut);margin:10px 0 4px}
@@ -120,7 +121,7 @@ let onAmount=null;
 function amount(pid,start,label,cb){
   const p=S.products[pid];onAmount=cb;
   const g=start||p.lastG||p.piece||100;
-  sheet(`${head(esc(p.name))}<div class="card">${p.piece?`<label>Komada (1 kom = ${fmt(p.piece,1)} g)</label><input id="pc" inputmode="decimal" value="${+(g/p.piece).toFixed(2)}">`:''}<label>Grama</label><input id="gr" inputmode="decimal" value="${g}"><div id="prev" data-pid="${pid}"></div><button class="p w" data-a="okAmount">${label}</button></div>`);
+  sheet(`${head(esc(p.name))}<div class="card">${p.piece?`<label>Komada (1 kom = ${fmt(p.piece,1)} g)</label><input id="pc" inputmode="decimal" value="${+(g/p.piece).toFixed(2)}">`:''}<label>Grama ili ml</label><input id="gr" inputmode="decimal" value="${g}"><div class="chips" style="margin-top:8px">${[...(p.pack?[[p.pack,`Cijelo pakiranje (${fmt(p.pack)})`]]:[]),[100,'100'],[330,'330'],[500,'500']].map(([v,t])=>`<button data-a="qty" data-v="${v}">${t}</button>`).join('')}</div><div id="prev" data-pid="${pid}"></div><button class="p w" data-a="okAmount">${label}</button></div>`);
   preview();
 }
 function preview(){const el=$('#prev');if(!el)return;const t=calc(S.products[el.dataset.pid],num($('#gr').value));el.innerHTML=`<div class="big" style="margin-top:10px">${fmt(t.kcal)} <span class="sm">kcal</span></div>${macros(t)}`}
@@ -128,13 +129,58 @@ function preview(){const el=$('#prev');if(!el)return;const t=calc(S.products[el.
 /* Proizvod: unos i uređivanje */
 let onSaved=null,editing=null;
 function productForm(id,pre,cb,note){
-  const p=pre||S.products[id]||{};editing={id,code:p.code||''};onSaved=cb;
+  const p=pre||S.products[id]||{};editing={id,code:p.code||'',pack:p.pack||0};onSaved=cb;
   sheet(`${head(id?'Proizvod':'Novi proizvod')}${note?`<div class="card">${esc(note)}</div>`:''}<div class="card"><label>Naziv</label><input id="f_name" value="${esc(p.name||'')}">
-  <p class="sm">Vrijednosti na 100 g (s tablice na pakiranju)</p>
+  <label class="btn">Slikaj tablicu<input type="file" id="photo" accept="image/*" capture="environment" hidden></label>
+  <p class="sm" id="ocrmsg">Snimi samo tablicu, izbliza, ravno i uz dobro svjetlo.</p>
+  <p class="sm">Vrijednosti na 100 g ili 100 ml</p>
   ${K.map(k=>`<label>${NAMES[k]}</label><input id="f_${k}" inputmode="decimal" value="${p[k]??''}">`).join('')}
   <label>Težina 1 komada u g (nije obavezno, npr. jaje)</label><input id="f_piece" inputmode="decimal" value="${p.piece||''}">
   ${editing.code?`<p class="sm">Barkod: ${esc(editing.code)}</p>`:''}
   <button class="p w" data-a="saveProd">Spremi</button>${id?'<button class="x w" data-a="delProd">Obriši proizvod</button>':''}</div>`);
+}
+
+/* ---------- čitanje tablice sa slike ---------- */
+function parseLabel(text){
+  const lines=text.toLowerCase().split('\n').map(l=>l.replace(/(\d)\s*[.,]\s*(\d)/g,'$1.$2').replace(/(^|[\s<:|])o\s*(g\b|9\b|[.]\d)/g,'$10$2'));
+  // prvi broj iza naziva = stupac "na 100 g"; "g" se zna pročitati kao 9
+  const first=s=>{const m=s.match(/(\d+(?:\.\d+)?)(\s*g\b)?/);if(!m)return;let t=m[1];if(!m[2]&&/^0\d*9$/.test(t.replace('.','')))t=t.slice(0,-1);return +t};
+  const find=(re,not)=>{for(let i=0;i<lines.length;i++){const l=lines[i],m=l.match(re);if(!m||(not&&not.test(l)))continue;const v=first(l.slice(m.index+m[0].length));if(v!==undefined&&v<=100)return v}};
+  const out={};
+  const all=lines.join('\n');
+  let k=all.match(/(\d+(?:\.\d+)?)\s*kca[l1i|]/);
+  if(!k)k=all.match(/kj\s*[\/|(]\s*kca[l1i|][^\d]*\d+(?:\.\d+)?[^\d\n]*[\/|(]\s*(\d+(?:\.\d+)?)/);
+  if(k)out.kcal=+k[1];
+  else{const j=all.match(/(\d+(?:\.\d+)?)\s*kj\b/);if(j)out.kcal=Math.round(+j[1]/4.184*10)/10}
+  const v={p:find(/bjelan\S*|proteini?n?s?\b/),c:find(/ugljiko\S*|carbohydrate\S*/),su:find(/[sš]e[cćč]er\S*|sugars?\b/),f:find(/\bmasti\b|\bfats?\b/,/zasi|satur/)};
+  for(const x in v)if(v[x]!==undefined)out[x]=v[x];
+  return out;
+}
+const script=src=>new Promise((ok,no)=>{const e=document.createElement('script');e.src=src;e.onload=ok;e.onerror=()=>{e.remove();no()};document.head.append(e)});
+async function photoToCanvas(file){
+  const img=new Image(),url=URL.createObjectURL(file);
+  img.src=url;await img.decode();
+  const k=Math.min(2,2000/Math.max(img.naturalWidth,img.naturalHeight));
+  const c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
+  const x=c.getContext('2d');x.filter='grayscale(1)';x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(url);return c;
+}
+async function readPhoto(file){
+  const msg=$('#ocrmsg'),say=t=>{msg.textContent=t};
+  let worker;
+  try{
+    say('Čitam sliku… prvi put treba malo duže.');
+    if(!window.Tesseract)await script('ocr/tesseract.min.js');
+    const abs=p=>new URL(p,location.href).href;
+    worker=await Tesseract.createWorker(['hrv','eng'],1,{workerPath:abs('ocr/worker.min.js'),corePath:abs('ocr'),langPath:abs('ocr'),
+      logger:m=>{if(m.status==='recognizing text')say(`Čitam tablicu… ${Math.round(m.progress*100)} %`)}});
+    await worker.setParameters({tessedit_pageseg_mode:'6'});
+    const {data}=await worker.recognize(await photoToCanvas(file));
+    if(!msg.isConnected)return;
+    const v=parseLabel(data.text),n=Object.keys(v).length;
+    for(const k in v)$('#f_'+k).value=v[k];
+    say(n?`Upisano ${n} od 5 vrijednosti. PROVJERI ih prema pakiranju prije spremanja.`:'Nisam uspio pročitati tablicu. Pokušaj bliže i ravnije ili upiši ručno.');
+  }catch(e){say('Čitanje nije uspjelo. Provjeri internet (potreban prvi put) i pokušaj opet.')}
+  finally{worker?.terminate()}
 }
 
 /* Obrok */
@@ -172,7 +218,7 @@ async function lookup(code){
   const token=$('#sheetBody').firstElementChild;
   let pre={code},note='Proizvod nije u bazi. Prepiši vrijednosti s pakiranja, sljedeći put će se sam prepoznati.';
   try{
-    const names='product_name,product_name_hr,brands';
+    const names='product_name,product_name_hr,brands,product_quantity';
     const get=async(ver,field)=>{const r=await fetch(`https://world.openfoodfacts.org/api/${ver}/product/${code}?fields=${names},${field}`,{signal:AbortSignal.timeout(10000)});return (await r.json()).product};
     let prod=null,vals={},failed=0;
     // novi zapis (v3.5), a ako je prazan onda stari (v2)
@@ -180,7 +226,7 @@ async function lookup(code){
       try{const x=await get(ver,field);if(x){prod||=x;vals=read(x);if(Object.keys(vals).length)break}}catch(e){failed++}
     }
     if(prod){
-      pre={code,name:[prod.product_name_hr||prod.product_name,String(prod.brands||'').split(',')[0]].filter(Boolean).join(' – '),...vals};
+      pre={code,name:[prod.product_name_hr||prod.product_name,String(prod.brands||'').split(',')[0]].filter(Boolean).join(' – '),...vals,pack:+prod.product_quantity||0};
       note=Object.keys(vals).length?'Pronađeno u Open Food Facts. Usporedi s pakiranjem pa spremi.':'Proizvod je u bazi, ali bez nutritivne tablice. Prepiši vrijednosti s pakiranja.';
     }else if(failed)note='Nema veze s bazom. Upiši vrijednosti ručno.';
   }catch(e){note='Nema veze s bazom. Upiši vrijednosti ručno.'}
@@ -202,6 +248,7 @@ const A={
   choose:(v,id)=>onPick(id),
   pickScan:()=>scanner(onPick),
   pickNew:()=>productForm(null,null,onPick),
+  qty:v=>{$('#gr').value=v;$('#gr').dispatchEvent(new Event('input',{bubbles:true}))},
   codeGo:()=>lookup($('#code').value),
   scanProd:()=>scanner(pid=>productForm(pid,null,close)),
   newProd:()=>productForm(null,null,close),
@@ -209,7 +256,7 @@ const A={
   saveProd:()=>{
     const name=$('#f_name').value.trim();
     if(!name||$('#f_kcal').value.trim()==='')return alert('Upiši barem naziv i kalorije.');
-    const id=editing.id||uid(),p={...S.products[id],name,code:editing.code,piece:num($('#f_piece').value)||0};
+    const id=editing.id||uid(),p={...S.products[id],name,code:editing.code,pack:editing.pack,piece:num($('#f_piece').value)||0};
     K.forEach(k=>p[k]=num($('#f_'+k).value));
     S.products[id]=p;save();onSaved(id);
   },
@@ -241,6 +288,7 @@ document.addEventListener('input',e=>{
   preview();
 });
 document.addEventListener('change',async e=>{
+  if(e.target.id==='photo'){const f=e.target.files[0];e.target.value='';if(f)readPhoto(f);return}
   if(e.target.id!=='imp'||!e.target.files[0])return;
   try{const d=JSON.parse(await e.target.files[0].text());
     if(!d.products||!d.diary||!Array.isArray(d.meals))throw 0;
