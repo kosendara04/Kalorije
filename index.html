@@ -159,6 +159,11 @@ function scanner(cb){
     .then(()=>{if(dead)reader.reset()})
     .catch(()=>{if(!dead&&$('#smsg'))$('#smsg').textContent='Kamera nije dostupna. Dopusti pristup kameri ili upiši brojke.'});
 }
+const OFF={kcal:'energy-kcal',p:'proteins',c:'carbohydrates',su:'sugars',f:'fat'};
+const clean=get=>{const out={};for(const k in OFF){const v=get(OFF[k]);if(v!==undefined&&v!==null&&v!==''&&isFinite(+v))out[k]=Math.round(+v*10)/10}
+  if(out.kcal===undefined){const kj=get('energy-kj')??get('energy');if(kj!=null&&kj!==''&&isFinite(+kj))out.kcal=Math.round(+kj/4.184*10)/10}return out};
+function readNew(x){const set=x.nutrition?.aggregated_set;if(!set||!['100g','100ml'].includes(set.per))return {};return clean(n=>set.nutrients?.[n]?.value)}
+function readOld(x){return clean(n=>x.nutriments?.[n+'_100g'])}
 async function lookup(code){
   closeCam();code=code.replace(/\D/g,'');if(!code)return;
   const hit=Object.entries(S.products).find(([,p])=>p.code===code);
@@ -167,15 +172,17 @@ async function lookup(code){
   const token=$('#sheetBody').firstElementChild;
   let pre={code},note='Proizvod nije u bazi. Prepiši vrijednosti s pakiranja, sljedeći put će se sam prepoznati.';
   try{
-    const r=await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}.json?fields=product_name,product_name_hr,brands,nutriments`,{signal:AbortSignal.timeout(10000)});
-    const j=await r.json();
-    if(j.product){
-      const n=j.product.nutriments||{};
-      const v=k=>n[k]!=null&&n[k]!==''?Math.round(n[k]*10)/10:undefined;
-      pre={code,name:[j.product.product_name_hr||j.product.product_name,(j.product.brands||'').split(',')[0]].filter(Boolean).join(' – '),
-        kcal:v('energy-kcal_100g')??(n.energy_100g!=null?Math.round(n.energy_100g/4.184):undefined),p:v('proteins_100g'),c:v('carbohydrates_100g'),su:v('sugars_100g'),f:v('fat_100g')};
-      note='Pronađeno u Open Food Facts. Usporedi s pakiranjem pa spremi.';
+    const names='product_name,product_name_hr,brands';
+    const get=async(ver,field)=>{const r=await fetch(`https://world.openfoodfacts.org/api/${ver}/product/${code}?fields=${names},${field}`,{signal:AbortSignal.timeout(10000)});return (await r.json()).product};
+    let prod=null,vals={},failed=0;
+    // novi zapis (v3.5), a ako je prazan onda stari (v2)
+    for(const [ver,field,read] of [['v3.5','nutrition',readNew],['v2','nutriments',readOld]]){
+      try{const x=await get(ver,field);if(x){prod||=x;vals=read(x);if(Object.keys(vals).length)break}}catch(e){failed++}
     }
+    if(prod){
+      pre={code,name:[prod.product_name_hr||prod.product_name,String(prod.brands||'').split(',')[0]].filter(Boolean).join(' – '),...vals};
+      note=Object.keys(vals).length?'Pronađeno u Open Food Facts. Usporedi s pakiranjem pa spremi.':'Proizvod je u bazi, ali bez nutritivne tablice. Prepiši vrijednosti s pakiranja.';
+    }else if(failed)note='Nema veze s bazom. Upiši vrijednosti ručno.';
   }catch(e){note='Nema veze s bazom. Upiši vrijednosti ručno.'}
   if(!token.isConnected)return; // korisnik je u međuvremenu zatvorio
   productForm(null,pre,onCode,note);
