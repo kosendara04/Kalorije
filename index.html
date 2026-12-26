@@ -77,6 +77,28 @@ function render(){
   $('#nav').innerHTML=[['day','Dan'],['meals','Obroci'],['prod','Proizvodi'],['set','Postavke']].map(([k,n])=>`<button class="${tab===k?'on':''}" data-a="tab" data-v="${k}">${n}</button>`).join('');
   $('#view').innerHTML={day:vDay,meals:vMeals,prod:vProd,set:vSet}[tab]();
 }
+/* okvirne vrijednosti na 100 g: naziv, porcija (g), kcal, P, UH, šećeri, M, opis porcije */
+const IDEAS=[
+ ['Banana',120,89,1.1,23,12,0.3,'1 srednja'],['Jabuka',180,52,0.3,14,10,0.2,'1 komad'],['Mrkva',150,41,0.9,10,5,0.2,'2 komada'],
+ ['Skyr',150,63,11,4,4,0.2,'1 čašica'],['Grčki jogurt 0 %',150,59,10,3.6,3.2,0.4,'1 čašica'],['Posni svježi sir',200,80,12,3,3,2,'200 g'],
+ ['Jaje kuhano',110,143,12.6,0.7,0.4,9.5,'2 komada'],['Tuna u vodi',100,110,25,0,0,1,'1 konzerva'],['Pileća prsa pečena',150,165,31,0,0,3.6,'150 g'],
+ ['Mlijeko 1,5 %',250,46,3.4,4.9,4.9,1.5,'1 čaša'],['Zobene pahuljice',50,370,13,60,1,7,'50 g'],['Bademi',30,579,21,22,4,50,'šaka']];
+function ideas(kcal,p){
+  const list=IDEAS.map((x,i)=>({i,name:x[0],desc:x[7],kcal:x[2]*x[1]/100,p:x[3]*x[1]/100})).filter(x=>x.kcal<=kcal+20);
+  // ako fali proteina: najviše proteina po kaloriji; inače: najbliže preostalim kalorijama
+  if(p>=10)list.sort((a,b)=>b.p/b.kcal-a.p/a.kcal);else list.sort((a,b)=>Math.abs(kcal-a.kcal)-Math.abs(kcal-b.kcal));
+  return list.slice(0,3);
+}
+function vRest(t,isToday){
+  const G=S.goals;
+  if(!G.kcal&&!G.p)return isToday?'<div class="card sm" data-a="tab" data-v="set">Upiši dnevni cilj u Postavkama pa ću pokazati koliko ti još ostaje.</div>':'';
+  const k=G.kcal?Math.round(G.kcal-t.kcal):null,p=G.p?Math.round(G.p-t.p):null;
+  const parts=[];
+  if(k!==null)parts.push(k>=0?`<b>${fmt(k)}</b> kcal`:`${fmt(-k)} kcal iznad cilja`);
+  if(p!==null)parts.push(p>0?`<b>${fmt(p)}</b> g proteina`:'proteini ispunjeni ✓');
+  const list=isToday&&k!==null&&k>=40?ideas(k,p||0):[];
+  return `<h2>Ostaje još</h2><div class="card"><div style="font-size:20px">${parts.join(' · ')}</div>${list.length?`<p class="sm" style="margin:8px 0 0">Prijedlozi (dodir na + dodaje u dan):</p>${list.map(x=>`<div class="row"><div class="grow">${x.name} <span class="sm">(${x.desc})</span><div class="sm">${fmt(x.kcal)} kcal · P ${fmt(x.p,1)} g</div></div><button data-a="idea" data-v="${x.i}" aria-label="Dodaj ${x.name}">+</button></div>`).join('')}`:''}</div>`;
+}
 function vDay(){
   const t=sum(entries()), today=dkey(new Date());
   const d=new Date(day+'T12:00');
@@ -85,6 +107,7 @@ function vDay(){
   const groups={};entries().forEach(e=>(groups[e.meal||'Ostalo']||=[]).push(e));
   return `<div class="row"><button data-a="day" data-v="-1" aria-label="Prethodni dan">‹</button><h1 class="grow" style="text-align:center;margin:0">${esc(title)}</h1><button data-a="day" data-v="1" aria-label="Sljedeći dan">›</button></div>
   <div class="card"><div class="big">${fmt(t.kcal)} <span class="sm">kcal</span></div>${goal(t.kcal,S.goals.kcal,'kcal')}${macros(t)}${S.goals.p?'<div style="margin-top:8px">'+goal(t.p,S.goals.p,'g proteina')+'</div>':''}</div>
+  ${vRest(t,day===today)}
   ${S.meals.length?`<h2>Moji obroci (dodir = dodaj)</h2><div class="card chips">${S.meals.map(m=>`<button data-a="eat" data-id="${m.id}">+ ${esc(m.name)}</button>`).join('')}</div>`:''}
   <div class="two"><button class="p" data-a="scan">Skeniraj barkod</button><button class="p" data-a="pick">Dodaj proizvod</button></div>
   ${Object.entries(groups).map(([m,l])=>`<h2>${esc(m)} · ${fmt(sum(l).kcal)} kcal</h2><div class="card">${l.map(e=>`<div class="row"><div class="grow" data-a="editEntry" data-id="${e.id}">${esc(e.name)}<div class="sm">${fmt(e.g,1)} g · ${fmt(e.kcal)} kcal · P ${fmt(e.p,1)}</div></div><button class="x" data-a="delEntry" data-id="${e.id}" aria-label="Obriši">✕</button></div>`).join('')}</div>`).join('')||'<p class="sm" style="text-align:center">Još ništa nije uneseno.</p>'}`;
@@ -253,6 +276,8 @@ const A={
   qty:v=>{$('#gr').value=v;$('#gr').dispatchEvent(new Event('input',{bubbles:true}))},
   torch:async()=>{const t=$('#vid')?.srcObject?.getVideoTracks()[0];if(!t)return;const b=$('#torch'),on=b.dataset.on!=='1';
     try{await t.applyConstraints({advanced:[{torch:on}]});b.dataset.on=on?'1':'';b.textContent=on?'🔦 Ugasi svjetiljku':'🔦 Upali svjetiljku'}catch(e){$('#smsg').textContent='Svjetiljku ovdje nije moguće upaliti.'}},
+  idea:v=>{const [name,g,kcal,p,c,su,f]=IDEAS[v],id='idea'+v;
+    S.products[id]||={name,code:'',kcal,p,c,su,f,piece:0};addEntry(id,g);render()},
   codeGo:()=>lookup($('#code').value),
   scanProd:()=>scanner(pid=>productForm(pid,null,close)),
   newProd:()=>productForm(null,null,close),
